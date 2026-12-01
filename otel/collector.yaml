@@ -1,0 +1,24 @@
+# Replays OTLP/JSON span batches from .traces/ (written by src/observability) and
+# ships them to Langfuse's OTLP endpoint.
+receivers:
+  otlpjsonfile:
+    include: [/traces/*.jsonl]
+    start_at: beginning
+
+processors:
+  batch: {}
+
+exporters:
+  otlphttp/langfuse:
+    endpoint: http://langfuse-web:3000/api/public/otel
+    headers:
+      Authorization: "Basic ${env:LANGFUSE_BASIC_AUTH}"
+  debug:
+    verbosity: basic
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlpjsonfile]
+      processors: [batch]
+      exporters: [otlphttp/langfuse, debug]
