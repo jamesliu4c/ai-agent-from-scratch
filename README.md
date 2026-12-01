@@ -32,4 +32,10 @@ async function main() {
 await main();
 ```
 
-Then add 
+Then add the ability to get input from the user. For a nicer experience, we use the Inquierer
+library, to ask for a prompt the user
+
+```TypeScript
+const prompt = await input({message: "You:"});
+console.log(`You said ${prompt}`)
+```
