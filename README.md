@@ -39,3 +39,17 @@ library, to ask for a prompt the user
 const prompt = await input({message: "You:"});
 console.log(`You said ${prompt}`)
 ```
+
+Next we put the prompt into a loop, so we always keep asking the user something.
+
+We also need to shut down gracefully when the user asks to stop by using ctrl-C,
+otherwise, ctrl-C will print an ugly error message. So we catch the error. We don't
+want to swallow other error messages, so we throw anything except the one we're expecting
+right back.
+
+```TypeScript
+catch (error) {
+  if (!(error instanceof ExitPromptError)) throw error;
+  console.log("Bye")
+}
+```
