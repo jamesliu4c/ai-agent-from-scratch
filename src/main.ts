@@ -1,4 +1,4 @@
-import { initObservability, shutdownObservability } from "./observability.ts"
+import { initObservability, shutdownObservability, withLlmSpan } from "./observability.ts"
 import { ExitPromptError } from "@inquirer/core"
 import input from "@inquirer/input"
 import { AnthropicBedrock } from "@anthropic-ai/bedrock-sdk"
@@ -21,7 +21,7 @@ let messages = []
 async function llmCall(userRequest) {
   messages.push({role: "user", content: userRequest})
   const request = {model, max_tokens, system, messages}
-  const response = await client.messages.create(request)
+  const response = await withLlmSpan(request, () => client.messages.create(request))
   // Just keep the textual response, and smush everything else into ""
   const text = response.content.map((blob) => (blob.type === "text" ? blob.text : "")).join("")
   messages.push({role: "assistant", content: text})
