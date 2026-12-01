@@ -1,0 +1,35 @@
+# AI Agent From Scratch in TypeScript
+
+So what makes this from scratch? It means that we aren't going to simply use an AI
+framework to create the agent.
+
+So to begin with, what is an AI agent? One way to think about it is that "An LLM agent
+runs tools in a loop to achieve a goal." https://x.com/jeremyphoward/status/1968771130304434502
+
+We obviously aren't going to create an LLM from Scratch. That is a project for another
+day, and anyway, nobody complains if you say you baked a cake from scratch and you didn't
+grow your own wheat and mill it, and so on. We will take accept an LLM as given, the SDK
+for the LLM as given, a modern programming language, modern tooling, and the observability
+code, all as given.
+
+## First step
+
+Let's start with a simple hello world, incoprorating observability:
+
+```TypeScript
+import { initObservability, shutdownObservability } from "./observability.ts"
+
+async function main() {
+  initObservability()
+  // Use a try-catch block to allow clean shutdown of observaility
+  try {
+    console.log("Hello World!")
+  } finally {
+    await shutdownObservability();
+  }
+}
+
+await main();
+```
+
+Then add 
