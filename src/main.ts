@@ -1,6 +1,32 @@
 import { initObservability, shutdownObservability } from "./observability.ts"
 import { ExitPromptError } from "@inquirer/core"
 import input from "@inquirer/input"
+import { AnthropicBedrock } from "@anthropic-ai/bedrock-sdk"
+
+function createAnthropicClient() {
+  const awsAccessKey = process.env.AWS_ACCESS_KEY_ID;
+  const awsSecretKey = process.env.AWS_SECRET_ACCESS_KEY;
+  return new AnthropicBedrock({awsAccessKey, awsSecretKey});
+}
+const client = createAnthropicClient()
+
+// It's good to have these be configrable by environment variable
+const model = process.env.MODEL || 'global.anthropic.claude-sonnet-5-5'
+const max_tokens = process.env.MAX_TOKENS || 4096
+const system = "Be a clown, be funny"
+
+// We're using let to make it clear that it will change
+let messages = []
+
+async function llmCall(userRequest) {
+  messages.push({role: "user", content: userRequest})
+  const request = {model, max_tokens, system, messages}
+  const response = await client.messages.create(request)
+  // Just keep the textual response, and smush everything else into ""
+  const text = response.content.map((blob) => (blob.type === "text" ? blob.text : "")).join("")
+  messages.push({role: "assistant", content: text})
+  return text;
+}
 
 async function main() {
   initObservability()
@@ -8,7 +34,7 @@ async function main() {
   try {
     while (true) {
       const prompt = await input({ message: "You:"})
-      console.log(`You said ${prompt}`)
+      console.log(await llmCall(prompt))
     }
   } catch (error) {
     if (!(error instanceof ExitPromptError)) throw error;

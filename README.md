@@ -53,3 +53,63 @@ catch (error) {
   console.log("Bye")
 }
 ```
+
+## Incorporating the LLM
+
+We will work on the node REPL to show how this all works line by line
+
+```TypeScript
+process.loadEnvFile(".env");  // This is a Node builtin
+// Destructuring assignment, this is common in JS/TS
+const { AnthropicBedrock } = await import('@anthropic-ai/bedrock-sdk')
+const awsAccessKey = process.env.AWS_ACCESS_KEY_ID;
+const awsSecretKey = process.env.AWS_SECRET_ACCESS_KEY;
+// Object shorthand, it's like saying { awsAccessKey = awsAccessKey, ...}
+const client = new AnthropicBedrock({ awsAccessKey, awsSecretKey })
+const model = 'global.anthropic.claude-sonnet-5-5'
+const max_tokens = 4096  // Note, it uses a _ as if it's python
+const system = "Be a clown, be funny"
+const messages = []
+messages.push({ role: "user", content: "Hello" })
+const request = { model, max_tokens, system, messages }
+await client.messages.create({ model, max_tokens, system, messages })
+```
+
+Ok, let's put that into the code. First, put creating the LLM client into
+a function, then call it. Then set up the constants that we want, and the
+system prompt, 
+
+```TypeScript
+import { AnthropicBedrock } from "@anthropic-ai/bedrock-sdk"
+
+function createAnthropicClient() {
+  const awsAccessKey = process.env.AWS_ACCESS_KEY_ID;
+  const awsSecretKey = process.env.AWS_SECRET_ACCESS_KEY;
+  return new AnthropicBedrock({awsAccessKey, awsSecretKey})
+}
+const client = createAnthropicClient()
+
+// It's good to have these be configrable by environment variable
+const model = process.env.MODEL || 'global.anthropic.claude-sonnet-5-5'
+const max_tokens = process.env.MAX_TOKENS || 4096
+const system = "Be a clown, be funny"
+
+// We're using let to make it clear that it will change
+let messages = []
+
+async function llmCall(userRequest) {
+  messages.push({role: "user", content: userRequest})
+  const request = {model, max_tokens, system, messages}
+  const response = await client.messages.create(request)
+  // Just keep the textual response, and smush everything else into ""
+  const text = response.content.map((blob) => (blob.type === "text" ? blob.text : "")).join("")
+  messages.push({role: "assistant", content: text})
+  return text;
+}
+```
+
+Then change the console log in the main while loop:
+
+```TypeScript
+console.log(await llmCall(prompt))
+```
