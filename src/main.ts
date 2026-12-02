@@ -19,7 +19,8 @@ const client = createAnthropicClient();
 
 // It's good to have these be configrable by environment variable
 const model = process.env.MODEL || "global.anthropic.claude-sonnet-5-5";
-const max_tokens = Number.parseInt(process.env.MAX_TOKENS, 10) || 4096;
+const max_tokens = Number.parseInt(process.env.MAX_TOKENS ?? "", 10) || 65536;
+const max_wikipedia_chars = Number.parseInt(process.env.WIKIPEDIA_CHAR_LIMIT ?? "", 10) || 8000
 const system = "You are an expert in JavaScript and tool use. If I give you an example tool, tell me what to arguments to give to the tool";
 
 /////////////////////////////////////////
@@ -56,7 +57,7 @@ function defineTool<S extends z.ZodType>(def: Omit<Tool<S>, "jsonSchema">): Tool
   }
 }
 
-const mathJsTool = defineTool({
+export const mathJsTool = defineTool({
   name: "mathjs",
   description: "A math engine allowing complex expressions including unit conversions",
   // In reality, we would put all of our examples by copy-paste
@@ -80,7 +81,90 @@ const mathJsTool = defineTool({
   },
 });
 
-const toolRegistry = [mathJsTool]
+const wikipediaAPIPath = "https://en.wikipedia.org/w/api.php"
+const wikipediaHeaders = { "User-Agent": "agent-from-scratch-demo" }
+
+export const wikipediaSearchTool = defineTool({
+  name: "wikipediaSearch",
+  description: "Search wikipedia. It returns the top results (up to 10) with snippets for a search",
+  inputSchema: z.object({
+    searchTerm: z.string().min(1).describe("A concise search term"),
+    limit: z.int().min(1).max(10).default(5).describe("How many search results")
+  }),
+  examples: [
+    { searchTerm: "Boston marathon", limit: 5 },
+    { searchTerm: "Tour de France avec Zwift", limit: 3 },
+  ],
+  execute: async(input) => {
+    try {
+      const url = new URL(wikipediaAPIPath)
+      url.search = new URLSearchParams({
+        action: "query",
+        list: "search",
+        srsearch: input.searchTerm,
+        srlimit: String(input.limit),
+        format: "json",
+      }).toString()
+      const res = await fetch(url, { headers: wikipediaHeaders });
+
+      if (!res.ok) throw new Error(`Wikipedia API returned ${res.status}`)  // This gets us into the catch below
+      const data = ((await res.json()) as any).query?.search ?? []
+
+      // Clean up results to throw away cruft:
+      // we only need the title, pageid, and the snippet without the html tags
+      const cleanedResults = data.map((r: { title: string; pageid: number; snippet: string }) => ({
+        title: r.title,
+        pageid: r.pageid,
+        snippet: r.snippet.replace(/<[^>]+>/g, "")
+      }));
+      if (cleanedResults.length === 0) {
+        return { content: "No results. Try different search terms.", isError: false };
+      }
+      return { content: JSON.stringify(cleanedResults, null, 2), isError: false };
+    } catch (e) {
+      return { content: String(e), isError: true }
+    }
+  }
+})
+
+export const wikipediaArticleTool = defineTool({
+  name: "wikipediaArticle",
+  description: "Given a pageid, retrieve the article",
+  inputSchema: z.object({ pageid: z.string().describe("The article ID to fetch from Wikipedia") }),
+  examples: [
+    { pageid: "182265" }
+  ],
+  execute: async(input) => {
+    try {
+      const url = new URL(wikipediaAPIPath)
+      url.search = new URLSearchParams({
+        action: "query",
+        prop: "extracts",
+        explaintext: "1",
+        pageids: input.pageid,
+        format: "json",
+      }).toString()
+      const res = await fetch(url, { headers: wikipediaHeaders });
+
+      if (!res.ok) throw new Error(`Wikipedia API returned ${res.status}`);  // This gets us into the catch below
+      const page = ((await res.json()) as any).query?.pages?.[input.pageid];
+
+      if (!page || "missing" in page) {
+        return { content: `No article with pageid ${input.pageid}. Try searching again.`, isError: true };
+      }
+
+      const text = page.extract.length > max_wikipedia_chars
+        ? page.extract.slice(0, max_wikipedia_chars) + "\n\n [truncated]"
+        : page.extract;
+
+      return { content: `# ${page.title}\n\n${text}`, isError: false };
+    } catch (e) {
+      return { content: String(e), isError: true };
+    }
+  }
+})
+
+export const toolRegistry = [mathJsTool, wikipediaSearchTool, wikipediaArticleTool]
 
 /**
  * This turns tools as we define them into the format the API expects them, and send them with the LLM Call below
@@ -137,4 +221,4 @@ async function main() {
   }
 }
 
-await main();
+if (import.meta.main) await main();
