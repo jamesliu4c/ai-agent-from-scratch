@@ -17,7 +17,7 @@ const client = createAnthropicClient();
 // It's good to have these be configrable by environment variable
 const model = process.env.MODEL || "global.anthropic.claude-sonnet-5-5";
 const max_tokens = process.env.MAX_TOKENS || 4096;
-const system = "Be a clown, be funny";
+const system = "You are an expert in JavaScript and tool use. If I give you an example tool, tell me what to arguments to give to the tool";
 
 // We're using let to make it clear that it will change
 const messages = [];

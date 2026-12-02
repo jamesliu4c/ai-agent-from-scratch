@@ -71,8 +71,9 @@ const max_tokens = 4096; // Note, it uses a _ as if it's python
 const system = "Be a clown, be funny";
 const messages = [];
 messages.push({ role: "user", content: "Hello" });
-const request = { model, max_tokens, system, messages };
-await client.messages.create({ model, max_tokens, system, messages });
+let request = { model, max_tokens, system, messages };
+let res = {}
+res = await client.messages.create(request);
 ```
 
 Ok, let's put that into the code. First, put creating the LLM client into
@@ -114,4 +115,112 @@ Then change the console log in the main while loop:
 
 ```TypeScript
 console.log(await llmCall(prompt));
+```
+
+Ok, not a very helpful assistant, but a funny one. Next, let's work on some tools.
+
+## tools
+
+Ok, what exactly is a tool? It's a way for the agent to interact with the world, so it
+might be some kind of internet usage such as a web or wikipedia search, or somme way for
+the LLM to use a computer, whether it's an cloud VM or an isolated environment on your
+own computer.
+
+You know the feeling you get when a corporate trainer tells you about a tool they will
+be handing you, and you are expecting maybe an impact wrench and it's actually a worksheet
+to fill out? You can actually think of an LLM agent tool more like a form to fill out. And
+since it's just filling out a form with information, LLMs are very good at it.
+
+We will be implementing two tools, a calculator, and a wikipedia search.
+
+First, let's get familiar with [mathjs](https://mathjs.org/). It includes its own `evaluate` 
+function, which has the advantage of some flexibility, without it giving the LLM full 
+control over your computer.
+
+```TypeScript
+const { evaluate } = await import('mathjs')
+evaluate(1 + 1)  // 2
+evaluate('sin(pi / 2)')  // 1
+evaluate('sin(90 degrees)')  // 1
+evaluate('12.7 cm to inch')  // WUT?
+String(evaluate('12.7 cm to inch'))  // 5 inch
+```
+
+Ok, so how do we make that into a tool for Claude?
+
+You look at the [description](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools),
+
+This looks ok. You need a name, a deccription, an input schema, and input examples. But wait,
+what's this about [Json Schemas](https://json-schema.org/)?
+
+Ok, after getting bitten by this, I am going to put it out there. JSON Schemas are for
+computers to communicate about JSON shapes between languages. They are not for humans to
+write, or worse, to read. Do not attempt to write JSON Schema by hand, and do not try to read
+it without tooling.
+
+```TypeScript
+const z = await import("zod")
+
+const mathjsInputSchema = z.object({ expression: z.string().min(1).describe("Math expression, e.g., `sqrt(3^2 + 4^2)`") })
+const mathjsToolDef = {
+  name: "mathjs",
+  description: "A math engine allowing complex expressions including unit conversions",
+  input_schema: z.toJSONSchema(mathjsInputSchema),
+  input_examples: [
+    {"expression": "1 + 1"},
+    {"expression": "sqrt(3^2 + 4^2)"},
+    {"expression": "5 inches to cm"},
+    {"expression": "sin(45 deg)"},
+    {"expression": "det(p[[1,2], [2,3]])"}
+  ]
+}
+
+request.tools = [mathjsToolDef];  // Add a tool definition to the 
+request.system = "You are a helpful assistant. Use the mathjs tool if there is math involved";
+
+res = await client.messages.create(request);
+// Save the response into the context so Claude will know what it said:
+messages.push({role: "assistant", content:res.content})
+
+// Then we can see what is in the 
+res.filter(c => c.type === 'tool_use')
+```
+
+```TypeScript
+const toolUseInvocations = res.content.filter(c => c.type === 'tool_use');
+```
+
+Tool use invocations:
+
+```json
+[
+  {
+    type: 'tool_use',
+    id: 'toolu_bdrk_012rCL8EjCuC6fwnWZHvkGqQ',
+    name: 'mathjs',
+    input: { expression: '227.9 + 57.9' }
+  }
+]
+```
+So we can evaluate it, and send it back
+```TypeScript
+const { evaluate } = await import("mathjs")
+evaluate('227.9 + 57.9')
+```
+
+Next, we construct what the API expects from the tool use invocation:
+
+```Typescript
+messages.push({
+   role: "user",
+   content: [
+     {
+       type: "tool_result",
+       tool_use_id: toolUseInvocations[0].id,
+       content: "285.8"
+     }
+   ]
+});
+// And send the whole thing to Claude
+res = await client.messages.create(request);
 ```
