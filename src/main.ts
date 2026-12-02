@@ -11,15 +11,15 @@ import {
 } from "./observability.ts";
 
 function createAnthropicClient() {
-  const awsAccessKey = process.env.AWS_ACCESS_KEY_ID;
-  const awsSecretKey = process.env.AWS_SECRET_ACCESS_KEY;
+  const awsAccessKey = process.env.AWS_ACCESS_KEY_ID || '';
+  const awsSecretKey = process.env.AWS_SECRET_ACCESS_KEY || '';
   return new AnthropicBedrock({ awsAccessKey, awsSecretKey });
 }
 const client = createAnthropicClient();
 
 // It's good to have these be configrable by environment variable
 const model = process.env.MODEL || "global.anthropic.claude-sonnet-5-5";
-const max_tokens = Number.parseInt(process.env.MAX_TOKENS ?? "", 10) || 65536;
+const max_tokens = Number.parseInt(process.env.MAX_TOKENS ?? "", 10) || 20000;
 const max_wikipedia_chars = Number.parseInt(process.env.WIKIPEDIA_CHAR_LIMIT ?? "", 10) || 8000
 const system = "You are an expert in JavaScript and tool use. If I give you an example tool, tell me what to arguments to give to the tool";
 
@@ -189,9 +189,9 @@ const tools = toolRegistry.map(tool => ({
 /////////////////////////////////////////
 
 // We're using let to make it clear that it will change
-const messages = [];
+const messages: any = [];
 
-async function llmCall(userRequest) {
+export async function llmCall(userRequest) {
   messages.push({ role: "user", content: userRequest });
   const request = { model, max_tokens, system, tools, messages };
   const response = await withLlmSpan(request, () =>
