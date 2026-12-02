@@ -6,3 +6,5 @@ node_modules/
 # OpenTelemetry traces
 .traces/
 *.jsonl
+
+.claude/*

@@ -1,6 +1,9 @@
 import { AnthropicBedrock } from "@anthropic-ai/bedrock-sdk";
 import { ExitPromptError } from "@inquirer/core";
 import input from "@inquirer/input";
+import { evaluate } from "mathjs";
+import { z } from "zod";
+import type * as core from "zod/v4/core";
 import {
   initObservability,
   shutdownObservability,
@@ -16,15 +19,97 @@ const client = createAnthropicClient();
 
 // It's good to have these be configrable by environment variable
 const model = process.env.MODEL || "global.anthropic.claude-sonnet-5-5";
-const max_tokens = process.env.MAX_TOKENS || 4096;
+const max_tokens = Number.parseInt(process.env.MAX_TOKENS, 10) || 4096;
 const system = "You are an expert in JavaScript and tool use. If I give you an example tool, tell me what to arguments to give to the tool";
+
+/////////////////////////////////////////
+//                                     //
+// The Tools block                     //
+//                                     //
+/////////////////////////////////////////
+
+/** What a tool returns: text for the tool_result, and whether it was an error. */
+type ToolCallResult = { content: string; isError: boolean };
+
+/**
+ * A tool the model can call.
+ *
+ * `inputSchema` is a zod schema used both to validate model-provided input and
+ * (later) to generate the JSON schema sent to the API. `execute` returns the
+ * text sent back as the tool_result; throw to report an error to the model.
+ *
+ * @see https://docs.anthropic.com/en/docs/agents-and-tools/tool-use/overview
+ */
+interface Tool<S extends z.ZodType = z.ZodType> {
+  name: string;
+  description: string;
+  inputSchema: S;
+  examples: z.infer<S>[];
+  jsonSchema: core.ZodStandardJSONSchemaPayload<S>;
+  execute(input: z.infer<S>): Promise<ToolCallResult>;
+}
+
+function defineTool<S extends z.ZodType>(def: Omit<Tool<S>, "jsonSchema">): Tool<S> {
+  return {
+    ...def,
+    jsonSchema: z.toJSONSchema(def.inputSchema)
+  }
+}
+
+const mathJsTool = defineTool({
+  name: "mathjs",
+  description: "A math engine allowing complex expressions including unit conversions",
+  // In reality, we would put all of our examples by copy-paste
+  examples: [
+    {"expression": "1 + 1"},
+    {"expression": "sqrt(3^2 + 4^2)"},
+    {"expression": "5 inches to cm"},
+    {"expression": "sin(45 deg)"},
+    {"expression": "det([[1,2], [2,3]])"}
+  ],
+  // Again, use the actual description
+  inputSchema: z.object({ expression: z.string().min(1).describe("Math expression, e.g., `sqrt(3^2 + 4^2)`") }),
+  execute: async (input) => {
+    try {
+      const answer = String(evaluate(input.expression))
+      return { content: answer, isError: false }
+    }
+    catch (e) {
+      return { content: String(e), isError: true }
+    }
+  },
+});
+
+const toolRegistry = [mathJsTool]
+
+/**
+ * This turns tools as we define them into the format the API expects them, and send them with the LLM Call below
+ */
+const tools = toolRegistry.map(tool => ({
+  name: tool.name,
+  description: tool.description,
+  input_schema: tool.jsonSchema,  // Note use of snake_case
+  input_examples: tool.examples,
+}))
+
+/////////////////////////////////////////
+//                                     //
+// The Main Agent Loop                 //
+//                                     //
+/////////////////////////////////////////
+
+/////////////////////////////////////////
+//                                     //
+// LLM Interactions                    //
+//                                     //
+/////////////////////////////////////////
 
 // We're using let to make it clear that it will change
 const messages = [];
 
 async function llmCall(userRequest) {
   messages.push({ role: "user", content: userRequest });
-  const request = { model, max_tokens, system, messages };
+  const request = { model, max_tokens, system, tools, messages };
   const response = await withLlmSpan(request, () =>
     client.messages.create(request),
   );

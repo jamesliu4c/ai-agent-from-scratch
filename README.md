@@ -171,7 +171,7 @@ const mathjsToolDef = {
     {"expression": "sqrt(3^2 + 4^2)"},
     {"expression": "5 inches to cm"},
     {"expression": "sin(45 deg)"},
-    {"expression": "det(p[[1,2], [2,3]])"}
+    {"expression": "det([[1,2], [2,3]])"}
   ]
 }
 
@@ -223,4 +223,73 @@ messages.push({
 });
 // And send the whole thing to Claude
 res = await client.messages.create(request);
+```
+
+## Putting it into the agent in code
+
+Next, we add the tools to the code. First, we define the shape of a tool, and then
+we add a function to create a new tool, then use the function to create the tool. If
+this sounds complicated, it is for a single tool. But for multiple tools, the type
+safety pays off, and you will see it in how frameworks create tools.
+
+```TypeScript
+/**
+ * A tool the model can call.
+ *
+ * `inputSchema` is a zod schema used both to validate model-provided input and
+ * (later) to generate the JSON schema sent to the API. `execute` returns the
+ * text sent back as the tool_result; throw to report an error to the model.
+ *
+ * @see https://docs.anthropic.com/en/docs/agents-and-tools/tool-use/overview
+ */
+interface Tool<S extends z.ZodType = z.ZodType> {
+  name: string;
+  description: string;
+  inputSchema: S;
+  examples: z.infer<S>[];
+  jsonSchema: core.ZodStandardJSONSchemaPayload<S>;
+  execute(input: z.infer<S>): Promise<ToolCallResult>;
+}
+```
+Ok, so what's going on here? Let's pause for questions.
+
+Next, we make the tool constructor, and build the mathJS tool.
+
+```TypeScript
+// Omit<> means, everything in Tool except jsonschema
+function defineTool<S extends z.ZodType>(def: Omit<Tool<S>, "jsonSchema">): Tool<S> {
+  return {
+    ...def,
+    jsonSchema: z.toJSONSchema(def.inputSchema)
+  }
+}
+
+const mathJsTool = defineTool({
+  name: "mathjs",
+  description: "Use a ",
+  // In reality, we would put all of our examples by copy-paste
+  examples: [{ expression: "1 + 1"}],
+  // Again, use the actual description
+  inputSchema: z.object({ expression: z.string().min(1) }),
+  execute: async (input) => {
+    try {
+      const answer = String(evaluate(input.expression))
+      return { content: answer, isError: false }
+    }
+    catch (e) {
+      return { content: String(e), isError: true }
+    }
+  },
+});
+```
+Recall that we have to shape the tool into what the Messages API expects. This is pretty
+simple.
+
+```TypeScript
+const tools = toolRegistry.map(tool => ({
+  name: tool.name,
+  description: tool.description,
+  input_schema: tool.jsonSchema,  // Note use of snake_case
+  input_examples: tool.examples,
+}))
 ```
