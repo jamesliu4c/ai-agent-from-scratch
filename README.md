@@ -478,7 +478,7 @@ let toolUses = res.content.filter(c => c.type==="tool_use")
 
 let toolUseResults = await Promise.all(
   toolUses.map(async (use) => {
-    const tool = await toolRegistry.find(t => t.name === use.name)
+    const tool = toolRegistry.find(t => t.name === use.name)
     const parsed = tool.inputSchema.safeParse(use.input)
     const result = await tool.execute(parsed.data)
     

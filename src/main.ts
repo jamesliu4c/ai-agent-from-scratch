@@ -21,7 +21,7 @@ const client = createAnthropicClient();
 const model = process.env.MODEL || "global.anthropic.claude-sonnet-5-5";
 const max_tokens = Number.parseInt(process.env.MAX_TOKENS ?? "", 10) || 20000;
 const max_wikipedia_chars = Number.parseInt(process.env.WIKIPEDIA_CHAR_LIMIT ?? "", 10) || 8000
-const system = "You are an expert in JavaScript and tool use. If I give you an example tool, tell me what to arguments to give to the tool";
+const system = "You are a helpful assistant. When asked a factual question, use the wikipedia tools. When presented with a math question, use the mathJS tool. Compose tool uses to get result if required.";
 
 /////////////////////////////////////////
 //                                     //
@@ -185,12 +185,6 @@ const messages: any = [];
 //                                     //
 /////////////////////////////////////////
 
-/////////////////////////////////////////
-//                                     //
-// LLM Interactions                    //
-//                                     //
-/////////////////////////////////////////
-
 export async function agentLoop(userRequest, maxSteps = 10) {
   messages.push({ role: "user", content: userRequest });
   for (let i = 0; i < maxSteps; i += 1){
@@ -198,14 +192,30 @@ export async function agentLoop(userRequest, maxSteps = 10) {
     const response = await withLlmSpan(request, () =>
       client.messages.create(request),
     );
+    messages.push({role: "assistant", content: response.content})
     if (response.stop_reason !== "tool_use") {
       // Only keep text responses, grab the text portion, if multiple, put on multiple lines
       return response.content.filter(r => r.type === "text").map(r => r.text).join("\n\n")
     }
-    const text = response.content
-      .map((blob) => (blob.type === "text" ? blob.text : ""))
-      .join("");
-      messages.push({ role: "assistant", content: text });
+    const toolUses = response.content.filter(c => c.type==="tool_use")
+
+    const toolUseResults = await Promise.all(
+      toolUses.map(async (use) => {
+        const tool = toolRegistry.find(t => t.name === use.name)
+        if (!tool) return { type: "tool_result", tool_use_id: use.id,  content: "Tool not found", is_error: true }
+        const parsed = tool.inputSchema.safeParse(use.input)
+        if (!parsed.data) return { type: "tool_result", tool_use_id: use.id,  content: "Tool call would not parse", is_error: true }
+        const result = await tool.execute(parsed.data)
+
+        return {
+          type: "tool_result",
+          tool_use_id: use.id,
+          content: result.content,
+          is_error: result.isError
+        }
+      })
+    )
+    messages.push({role: "user", content: toolUseResults})
   }
 }
 
