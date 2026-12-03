@@ -176,6 +176,9 @@ const tools = toolRegistry.map(tool => ({
   input_examples: tool.examples,
 }))
 
+
+const messages: any = [];
+
 /////////////////////////////////////////
 //                                     //
 // The Main Agent Loop                 //
@@ -188,21 +191,22 @@ const tools = toolRegistry.map(tool => ({
 //                                     //
 /////////////////////////////////////////
 
-// We're using let to make it clear that it will change
-const messages: any = [];
-
-export async function llmCall(userRequest) {
+export async function agentLoop(userRequest, maxSteps = 10) {
   messages.push({ role: "user", content: userRequest });
-  const request = { model, max_tokens, system, tools, messages };
-  const response = await withLlmSpan(request, () =>
-    client.messages.create(request),
-  );
-  // Just keep the textual response, and smush everything else into ""
-  const text = response.content
-    .map((blob) => (blob.type === "text" ? blob.text : ""))
-    .join("");
-  messages.push({ role: "assistant", content: text });
-  return text;
+  for (let i = 0; i < maxSteps; i += 1){
+    const request = { model, max_tokens, system, tools, messages };
+    const response = await withLlmSpan(request, () =>
+      client.messages.create(request),
+    );
+    if (response.stop_reason !== "tool_use") {
+      // Only keep text responses, grab the text portion, if multiple, put on multiple lines
+      return response.content.filter(r => r.type === "text").map(r => r.text).join("\n\n")
+    }
+    const text = response.content
+      .map((blob) => (blob.type === "text" ? blob.text : ""))
+      .join("");
+      messages.push({ role: "assistant", content: text });
+  }
 }
 
 async function main() {
@@ -211,7 +215,7 @@ async function main() {
   try {
     while (true) {
       const prompt = await input({ message: "You:" });
-      console.log(await llmCall(prompt));
+      console.log(await agentLoop(prompt));
     }
   } catch (error) {
     if (!(error instanceof ExitPromptError)) throw error;

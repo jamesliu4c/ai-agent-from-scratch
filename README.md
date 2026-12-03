@@ -431,3 +431,64 @@ export const wikipediaArticleTool = defineTool({
   }
 })
 ```
+
+## The Agent Loop
+
+Ok, let's do this.
+
+Start a new node repl, and we will use the tools we've created, and the llmCall 
+function we created. The llmCall function is the basic shape, but it needs to 
+handle tool calling, and it needs
+
+Let's work at the REPL so we can see what we are dealing with.
+
+```TypeScript
+//This block should all look familiar
+process.loadEnvFile(".env");
+const { AnthropicBedrock } = await import("@anthropic-ai/bedrock-sdk");
+const awsAccessKey = process.env.AWS_ACCESS_KEY_ID;
+const awsSecretKey = process.env.AWS_SECRET_ACCESS_KEY;
+const client = new AnthropicBedrock({ awsAccessKey, awsSecretKey });
+const model = "global.anthropic.claude-sonnet-5-5";
+const max_tokens = 20000; // About the limit before streaming is required
+const system = "You are a helpful assistant. When asked a factual question, use the wikipedia tools. When presented with a math question, use the mathJS tool. Compose tool uses to get result if required.";
+const messages = [];
+messages.push({ role: "user", content: "How long would it take to run to the moon at the 2026 Boston Marathon's winning time?" });
+// Grab the tools that we've built
+const { mathJsTool, wikipediaSearchTool, wikipediaArticleTool } = await import('./src/main.ts')
+const toolRegistry = [mathJsTool, wikipediaSearchTool, wikipediaArticleTool]
+// Turn them into the tool format that Anthropic's API wants
+const tools = toolRegistry.map(tool => ({
+  name: tool.name,
+  description: tool.description,
+  input_schema: tool.jsonSchema,  // Note use of snake_case
+  input_examples: tool.examples,
+}))
+
+let request = { model, max_tokens, system, tools, messages };
+let res = {}
+
+// And then we do this in a loop, kind of manually first, then we put it in the code
+res = await client.messages.create(request);
+
+// Always record the response into the messages history
+messages.push({role: "assistant", content: res.content})
+
+let toolUses = res.content.filter(c => c.type==="tool_use")
+
+let toolUseResults = await Promise.all(
+  toolUses.map(async (use) => {
+    const tool = await toolRegistry.find(t => t.name === use.name)
+    const parsed = tool.inputSchema.safeParse(use.input)
+    const result = await tool.execute(parsed.data)
+    
+    return {
+      type: "tool_result",
+      tool_use_id: use.id,
+      content: result.content,
+      is_error: result.isError
+    }
+  })
+)
+messages.push({role: "user", content: toolUseResults})
+```
